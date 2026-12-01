@@ -18,10 +18,12 @@ model User {
   tasksCreated Task[]
   projectTasksCreated ProjectTask[]
   projectTaskComments ProjectTaskComment[]
+  commentMentions ProjectTaskCommentMention[]
   tags         Tag[]
   memberships  ProjectMembership[]
   verifiedEmails UserEmail[]
   invitationsSent ProjectInvitation[]
+  projectActivity ProjectActivity[]
 }
 
 model UserEmail {
@@ -50,6 +52,7 @@ model Project {
   tasks       ProjectTask[]
   tags        ProjectTag[]
   invitations ProjectInvitation[]
+  activity    ProjectActivity[]
 }
 
 model ProjectMembership {
@@ -101,21 +104,69 @@ model ProjectTask {
   taskTags    ProjectTaskTag[]
   assignments ProjectTaskAssignment[]
   comments    ProjectTaskComment[]
+  activity    ProjectActivity[]
 
   @@index([projectId, status, orderIndex])
   @@unique([projectId, id])
+}
+
+model ProjectActivity {
+  id        Int                 @id @default(autoincrement())
+  projectId Int
+  taskId    Int?
+  actorId   String?
+  type      ProjectActivityType
+  metadata  Json
+  createdAt DateTime            @default(now())
+  project   Project             @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  task      ProjectTask?        @relation(fields: [taskId], references: [id], onDelete: SetNull)
+  actor     User?               @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, createdAt, id])
+  @@index([projectId, taskId, createdAt, id])
+}
+
+enum ProjectActivityType {
+  task_created
+  task_status_changed
+  task_assignees_changed
+  comment_created
+  comment_edited
+  comment_deleted
+  member_joined
+  member_removed
+  member_role_changed
+  ownership_transferred
+  project_settings_updated
+  project_archived
+  project_restored
 }
 
 model ProjectTaskComment {
   id        Int         @id @default(autoincrement())
   taskId    Int
   authorId  String
-  body      String
+  body      String?
   createdAt DateTime    @default(now())
+  editedAt  DateTime?
+  deletedAt DateTime?
   task      ProjectTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
   author    User        @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  mentions  ProjectTaskCommentMention[]
 
   @@index([taskId, id])
+}
+
+model ProjectTaskCommentMention {
+  commentId Int
+  userId    String
+  start     Int
+  end       Int
+  comment   ProjectTaskComment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+  user      User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([commentId, start])
+  @@index([userId])
 }
 
 model ProjectTaskAssignment {

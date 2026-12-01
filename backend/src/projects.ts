@@ -1,5 +1,5 @@
 import { getAuth } from '@clerk/express'
-import { Router, type Response } from 'express'
+import { Router, type Request, type Response } from 'express'
 import type { Prisma, ProjectRole, ProjectTask } from './generated/prisma/client.js'
 import { getPrisma } from './prisma.js'
 import { canChangeProjectTaskAssignees, canCommentOnProjectTask, canCreateProjectTask, canEditProjectTask, canWriteProjectContent,
@@ -9,6 +9,8 @@ import { projectMemberRoutes } from './projectMembers.js'
 import { projectLifecycleRoutes } from './projectLifecycle.js'
 import { projectTagRoutes } from './projectTags.js'
 import { parseTagIds } from './tagValidation.js'
+import { validateCommentMentions } from './commentMentions.js'
+import { activityMemberFields, activityMemberName, recordProjectActivity } from './projectActivity.js'
 
 export const projectRoutes = Router()
 projectRoutes.patch('/:id/archive', async (request, response) => {
@@ -19,15 +21,19 @@ projectRoutes.patch('/:id/archive', async (request, response) => {
   if (!id || typeof archived !== 'boolean') return void response.status(400).json({ error: 'Invalid archive request' })
 
   try {
-    const role = await projectRole(id, userId)
-    if (!role) return void response.status(404).json({ error: 'Project not found' })
-    if (!isProjectOwner(role)) return void response.status(403).json({ error: 'Only the owner can archive or restore this project' })
-    const project = await getPrisma().project.update({
-      where: { id, memberships: { some: { userId, role: 'owner' } } },
-      data: { archivedAt: archived ? new Date() : null },
-    })
+    const project = await writeProject(id, userId, async (tx, access) => {
+      if (!isProjectOwner(access.role)) throw new ProjectWriteError(403, 'Only the owner can archive or restore this project')
+      if (Boolean(access.archivedAt) === archived) return tx.project.findUniqueOrThrow({ where: { id } })
+      const saved = await tx.project.update({ where: { id }, data: { archivedAt: archived ? new Date() : null } })
+      await recordProjectActivity(tx, {
+        projectId: id, actorId: userId, type: archived ? 'project_archived' : 'project_restored',
+        metadata: { projectTitle: saved.title },
+      })
+      return saved
+    }, { allowArchived: true })
     response.json(project)
   } catch (error) {
+    if (error instanceof ProjectWriteError) return void response.status(error.status).json({ error: error.message })
     if (missingProject(error)) return void response.status(404).json({ error: 'Project not found' })
     console.error('Could not change project archive state', error)
     response.status(503).json({ error: 'Project archive state could not be saved' })
@@ -99,6 +105,21 @@ async function validateProjectAssignmentChanges(
   return { added, removed }
 }
 
+async function recordAssignmentActivity(
+  tx: Prisma.TransactionClient, task: ProjectTask, actorId: string, changes: { added: string[]; removed: string[] },
+) {
+  const people = await tx.user.findMany({
+    where: { id: { in: [...changes.added, ...changes.removed] } },
+    select: { id: true, ...activityMemberFields },
+  })
+  const names = new Map(people.map((person) => [person.id, activityMemberName(person)]))
+  const describe = (userId: string) => ({ userId, name: names.get(userId) ?? 'Member' })
+  await recordProjectActivity(tx, {
+    projectId: task.projectId, taskId: task.id, actorId, type: 'task_assignees_changed',
+    metadata: { taskTitle: task.title, added: changes.added.map(describe), removed: changes.removed.map(describe) },
+  })
+}
+
 async function projectOwnsTags(tx: Prisma.TransactionClient, id: number, tagIds: number[]) {
   if (tagIds.length === 0) return true
   return await tx.projectTag.count({ where: { projectId: id, id: { in: tagIds } } }) === tagIds.length
@@ -109,12 +130,13 @@ const projectPolicyKeys = [
   'editorsCanJoinTasks', 'editorsCanLeaveTasks',
   'viewersCanComment',
 ] as const
+const projectSettingsKeys = ['title', 'description', ...projectPolicyKeys] as const
 
 function projectInput(body: unknown, partial: boolean) {
   if (!body || typeof body !== 'object' || Array.isArray(body)) return null
   const input = body as Record<string, unknown>
   const keys = Object.keys(input)
-  const allowedKeys = ['title', 'description', ...(partial ? projectPolicyKeys : [])]
+  const allowedKeys: readonly string[] = partial ? projectSettingsKeys : ['title', 'description']
   if (keys.some((key) => !allowedKeys.includes(key)) ||
       (partial && keys.length === 0) || (!partial && !('title' in input))) return null
 
@@ -163,13 +185,17 @@ type ProjectPolicy = AssignmentPolicy & {
   editorsCanEditAllTasks: boolean
   viewersCanComment: boolean
 }
-type ProjectWriteAccess = ProjectPolicy & { role: ProjectRole }
+type LockedProject = ProjectPolicy & { archivedAt: Date | null; title: string; description: string | null }
+type ProjectWriteAccess = LockedProject & { role: ProjectRole }
 
-function writeActiveProject<T>(id: number, userId: string, write: (tx: Prisma.TransactionClient, access: ProjectWriteAccess) => Promise<T>) {
+function writeProject<T>(
+  id: number, userId: string, write: (tx: Prisma.TransactionClient, access: ProjectWriteAccess) => Promise<T>,
+  { allowArchived = false } = {},
+) {
   return getPrisma().$transaction(async (tx) => {
-    // Serialize task and comment writes with project policy changes.
-    const [project] = await tx.$queryRaw<(ProjectPolicy & { archivedAt: Date | null })[]>`
-      SELECT "archivedAt", "editorsCanCreateTasks", "editorsCanEditAllTasks", "editorsCanAssignOthers",
+    // Read project policy and state after taking the project write lock.
+    const [project] = await tx.$queryRaw<LockedProject[]>`
+      SELECT "title", "description", "archivedAt", "editorsCanCreateTasks", "editorsCanEditAllTasks", "editorsCanAssignOthers",
         "editorsCanJoinTasks", "editorsCanLeaveTasks", "viewersCanComment"
       FROM "Project" WHERE "id" = ${id} FOR NO KEY UPDATE
     `
@@ -178,7 +204,7 @@ function writeActiveProject<T>(id: number, userId: string, write: (tx: Prisma.Tr
       SELECT "role" FROM "ProjectMembership" WHERE "projectId" = ${id} AND "userId" = ${userId} FOR SHARE
     `
     if (!member) throw new ProjectWriteError(404, 'Project not found')
-    if (project.archivedAt) throw new ProjectWriteError(403, 'Archived projects are read-only')
+    if (project.archivedAt && !allowArchived) throw new ProjectWriteError(403, 'Archived projects are read-only')
     return write(tx, { ...project, role: member.role })
   })
 }
@@ -382,7 +408,7 @@ projectRoutes.post('/:id/tasks', async (request, response) => {
     response.status(400).json({ error: 'Invalid task details' })
     return
   }
-  await writeActiveProject(id, userId, async (tx, access) => {
+  await writeProject(id, userId, async (tx, access) => {
     if (!canCreateProjectTask(access.role, access.editorsCanCreateTasks)) {
       throw new ProjectWriteError(403, 'You cannot create tasks in this project')
     }
@@ -392,7 +418,7 @@ projectRoutes.post('/:id/tasks', async (request, response) => {
       where: { projectId: id, status: 'todo' },
       _max: { orderIndex: true },
     })
-    return tx.projectTask.create({
+    const task = await tx.projectTask.create({
       data: {
         title: title.trim(),
         description: typeof description === 'string' ? description.trim() || null : null,
@@ -404,6 +430,12 @@ projectRoutes.post('/:id/tasks', async (request, response) => {
       },
       include: projectTaskInclude,
     })
+    await recordProjectActivity(tx, {
+      projectId: id, taskId: task.id, actorId: userId, type: 'task_created',
+      metadata: { taskTitle: task.title },
+    })
+    if (assignments) await recordAssignmentActivity(tx, task, userId, assignments)
+    return task
   }).then((task) => {
     response.status(201).json(projectTaskResponse(task))
   }).catch((error: unknown) => {
@@ -427,7 +459,7 @@ projectRoutes.patch('/:id/tasks/:taskId', async (request, response) => {
     return
   }
   const { changes, tagIds, assigneeIds } = input
-  await writeActiveProject(id, userId, async (tx, access) => {
+  await writeProject(id, userId, async (tx, access) => {
     const current = await editableProjectTask(tx, id, taskId, userId, access)
     const assignments = await validateProjectAssignmentChanges(
       tx, id, access, userId, assigneeIds, current.assignments.map((assignment) => assignment.userId),
@@ -441,7 +473,7 @@ projectRoutes.patch('/:id/tasks/:taskId', async (request, response) => {
       changes.orderIndex = (latest._max.orderIndex ?? -1) + 1
       changes.completedAt = changes.status === 'completed' ? new Date() : null
     }
-    return tx.projectTask.update({
+    const task = await tx.projectTask.update({
       where: { id: taskId, projectId: id },
       data: {
         ...changes,
@@ -453,6 +485,14 @@ projectRoutes.patch('/:id/tasks/:taskId', async (request, response) => {
       },
       include: projectTaskInclude,
     })
+    if (task.status !== current.status) {
+      await recordProjectActivity(tx, {
+        projectId: id, taskId, actorId: userId, type: 'task_status_changed',
+        metadata: { taskTitle: task.title, from: current.status, to: task.status },
+      })
+    }
+    if (assignments) await recordAssignmentActivity(tx, task, userId, assignments)
+    return task
   }).then((task) => {
     response.json(projectTaskResponse(task))
   }).catch((error: unknown) => {
@@ -472,7 +512,7 @@ for (const action of ['join', 'leave'] as const) {
 
     const joining = action === 'join'
     try {
-      const task = await writeActiveProject(id, userId, async (tx, access) => {
+      const task = await writeProject(id, userId, async (tx, access) => {
         const added = joining ? [userId] : []
         const removed = joining ? [] : [userId]
         if (!canChangeProjectTaskAssignees(access, userId, added, removed)) {
@@ -488,11 +528,13 @@ for (const action of ['join', 'leave'] as const) {
         if (joining && current.assignments.length >= maxProjectTaskAssignees) {
           throw new ProjectWriteError(409, 'This task has reached its assignee limit')
         }
-        return tx.projectTask.update({
+        const saved = await tx.projectTask.update({
           where: { id: taskId, projectId: id },
           data: { assignments: joining ? { create: { userId } } : { deleteMany: { userId } } },
           include: projectTaskInclude,
         })
+        await recordAssignmentActivity(tx, saved, userId, { added, removed })
+        return saved
       })
       response.json(projectTaskResponse(task))
     } catch (error) {
@@ -503,7 +545,16 @@ for (const action of ['join', 'leave'] as const) {
   })
 }
 
-const commentAuthor = { select: { firstName: true, lastName: true } } as const
+const commentInclude = {
+  author: { select: { firstName: true, lastName: true } },
+  mentions: { orderBy: { start: 'asc' }, select: { userId: true, start: true, end: true } },
+} as const
+const commentWithTask = { ...commentInclude, task: { select: { title: true } } } as const
+const singleCommentPath = '/:id/tasks/:taskId/comments/:commentId'
+
+function validCommentBody(body: unknown): body is string {
+  return typeof body === 'string' && body.trim().length > 0 && body.length <= 2000
+}
 
 projectRoutes.get('/:id/tasks/:taskId/comments', async (request, response) => {
   const { userId } = getAuth(request)
@@ -515,7 +566,7 @@ projectRoutes.get('/:id/tasks/:taskId/comments', async (request, response) => {
   try {
     const task = await getPrisma().projectTask.findFirst({
       where: { id: taskId, projectId: id, project: { memberships: { some: { userId } } } },
-      select: { comments: { orderBy: { id: 'asc' }, include: { author: commentAuthor } } },
+      select: { comments: { orderBy: { id: 'asc' }, include: commentInclude } },
     })
     if (!task) return void response.status(404).json({ error: 'Task not found' })
     response.set('Cache-Control', 'no-store').json(task.comments)
@@ -533,23 +584,31 @@ projectRoutes.post('/:id/tasks/:taskId/comments', async (request, response) => {
   if (!id || !taskId) return void response.status(400).json({ error: 'Invalid task id' })
 
   const body: unknown = request.body?.body
-  if (typeof body !== 'string' || !body.trim() || body.length > 2000) {
+  if (!validCommentBody(body)) {
     return void response.status(400).json({ error: 'Enter a comment up to 2000 characters' })
   }
 
   try {
-    const comment = await writeActiveProject(id, userId, (tx, access) => {
+    const comment = await writeProject(id, userId, async (tx, access) => {
       if (!canCommentOnProjectTask(access.role, access.viewersCanComment)) {
         throw new ProjectWriteError(403, 'Viewer comments are disabled for this project')
       }
-      return tx.projectTaskComment.create({
+      const mentions = await validateCommentMentions(tx, id, body, request.body?.mentions)
+      if (!mentions) throw new ProjectWriteError(400, 'Comment mentions are invalid')
+      const { task, ...created } = await tx.projectTaskComment.create({
         data: {
           body,
+          mentions: { create: mentions },
           task: { connect: { id: taskId, projectId: id } },
           author: { connect: { id: userId } },
         },
-        include: { author: commentAuthor },
+        include: commentWithTask,
       })
+      await recordProjectActivity(tx, {
+        projectId: id, taskId, actorId: userId, type: 'comment_created',
+        metadata: { taskTitle: task.title, commentId: created.id },
+      })
+      return created
     })
     response.status(201).json(comment)
   } catch (error) {
@@ -558,6 +617,73 @@ projectRoutes.post('/:id/tasks/:taskId/comments', async (request, response) => {
     response.status(503).json({ error: 'Comment could not be saved' })
   }
 })
+
+async function changeProjectTaskComment(request: Request, response: Response) {
+  const editing = request.method === 'PATCH'
+
+  const { userId } = getAuth(request)
+  if (!userId) return void response.status(401).json({ error: 'Unauthorized' })
+  const id = projectId(request.params.id)
+  const taskId = projectId(request.params.taskId)
+  const commentId = projectId(request.params.commentId)
+  if (!id || !taskId || !commentId) return void response.status(400).json({ error: 'Invalid comment path' })
+
+  const input: unknown = request.body?.body
+  const body = validCommentBody(input) ? input : null
+  if (editing && body === null) {
+    return void response.status(400).json({ error: 'Enter a comment up to 2000 characters' })
+  }
+
+  try {
+    const comment = await writeProject(id, userId, async (tx, access) => {
+      if (!canCommentOnProjectTask(access.role, access.viewersCanComment)) {
+        throw new ProjectWriteError(403, 'Viewer comments are disabled for this project')
+      }
+      const found = await tx.projectTaskComment.findFirst({
+        where: { id: commentId, task: { id: taskId, projectId: id } },
+        include: commentWithTask,
+      })
+      if (!found) throw new ProjectWriteError(404, 'Comment not found')
+      const { task, ...existing } = found
+      if (editing && existing.authorId !== userId) {
+        throw new ProjectWriteError(403, 'Only the author can edit this comment')
+      }
+      if (!editing && existing.authorId !== userId && !isProjectOwner(access.role)) {
+        throw new ProjectWriteError(403, 'Only the author or project owner can delete this comment')
+      }
+      if (existing.deletedAt) {
+        if (editing) throw new ProjectWriteError(409, 'Deleted comments cannot be edited')
+        return existing
+      }
+      const mentions = editing && body !== null
+        ? await validateCommentMentions(tx, id, body, request.body?.mentions) : []
+      if (!mentions) throw new ProjectWriteError(400, 'Comment mentions are invalid')
+      if (editing && body === existing.body && mentions.length === existing.mentions.length &&
+          mentions.every(({ userId, start, end }, index) => {
+            const before = existing.mentions[index]
+            return userId === before.userId && start === before.start && end === before.end
+          })) return existing
+      if (existing.mentions.length) await tx.projectTaskCommentMention.deleteMany({ where: { commentId } })
+      const saved = await tx.projectTaskComment.update({
+        where: { id: commentId },
+        data: editing ? { body, editedAt: new Date(), mentions: { create: mentions } } : { body: null, deletedAt: new Date() },
+        include: commentInclude,
+      })
+      await recordProjectActivity(tx, {
+        projectId: id, taskId, actorId: userId, type: editing ? 'comment_edited' : 'comment_deleted',
+        metadata: { taskTitle: task.title, commentId },
+      })
+      return saved
+    })
+    response.json(comment)
+  } catch (error) {
+    if (handleTaskWriteError(response, error)) return
+    console.error('Could not update project task comment', error)
+    response.status(503).json({ error: 'Comment change could not be saved' })
+  }
+}
+
+projectRoutes.route(singleCommentPath).patch(changeProjectTaskComment).delete(changeProjectTaskComment)
 
 projectRoutes.delete('/:id/tasks/:taskId', async (request, response) => {
   const { userId } = getAuth(request)
@@ -572,7 +698,7 @@ projectRoutes.delete('/:id/tasks/:taskId', async (request, response) => {
     return
   }
   try {
-    await writeActiveProject(id, userId, async (tx, access) => {
+    await writeProject(id, userId, async (tx, access) => {
       await editableProjectTask(tx, id, taskId, userId, access)
       await tx.projectTask.delete({ where: { id: taskId, projectId: id } })
     })
@@ -597,9 +723,15 @@ projectRoutes.patch('/:id', async (request, response) => {
     return
   }
   try {
-    const project = await writeActiveProject(id, userId, (tx, access) => {
+    const project = await writeProject(id, userId, async (tx, access) => {
       if (!isProjectOwner(access.role)) throw new ProjectWriteError(404, 'Project not found')
-      return tx.project.update({ where: { id }, data: changes })
+      const changedFields = projectSettingsKeys.filter((key) => changes[key] !== undefined && changes[key] !== access[key])
+      if (changedFields.length === 0) return tx.project.findUniqueOrThrow({ where: { id } })
+      const saved = await tx.project.update({ where: { id }, data: changes })
+      await recordProjectActivity(tx, {
+        projectId: id, actorId: userId, type: 'project_settings_updated', metadata: { changedFields },
+      })
+      return saved
     })
     response.json(project)
   } catch (error) {

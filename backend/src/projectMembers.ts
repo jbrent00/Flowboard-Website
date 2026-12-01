@@ -1,6 +1,7 @@
 import { getAuth } from '@clerk/express'
 import { Router, type ErrorRequestHandler, type Request, type Response } from 'express'
-import { isNonOwnerProjectRole, isProjectOwner, projectId, projectRole } from './projectAccess.js'
+import { isNonOwnerProjectRole, isProjectOwner, projectId } from './projectAccess.js'
+import { activityMemberFields, activityMemberName, recordProjectActivity } from './projectActivity.js'
 import { getPrisma } from './prisma.js'
 
 export const projectMemberRoutes = Router({ mergeParams: true })
@@ -41,47 +42,46 @@ async function changeMember(request: Request, response: Response) {
   const access = memberRequest(request, response)
   if (!access) return
 
-  const callerRole = await projectRole(access.id, access.userId)
-  if (!callerRole) {
-    response.status(404).json({ error: 'Project not found' })
-    return
-  }
-  if (!isProjectOwner(callerRole)) {
-    response.status(403).json({ error: 'Only project owners can manage members' })
-    return
-  }
-
+  const { id, userId: actorId } = access
   const userId = request.params.userId
-  if (typeof userId !== 'string' || !userId.trim()) {
-    response.status(400).json({ error: 'Invalid member id' })
-    return
-  }
-  const where = {
-    projectId: access.id, userId, role: { not: 'owner' as const },
-    project: { memberships: { some: { userId: access.userId, role: 'owner' as const } } },
-  }
-  const memberships = getPrisma().projectMembership
-  let changed
-  if (request.method === 'DELETE') {
-    changed = await memberships.deleteMany({ where })
-  } else {
-    const role: unknown = request.body?.role
-    if (!isNonOwnerProjectRole(role)) {
-      response.status(400).json({ error: 'Choose Editor or Viewer' })
-      return
-    }
-    changed = await memberships.updateMany({ where, data: { role } })
-  }
+  const deleting = request.method === 'DELETE'
+  const role: unknown = request.body?.role
+  const failure = await getPrisma().$transaction(async (tx) => {
+    const [project] = await tx.$queryRaw<{ archivedAt: Date | null }[]>`
+      SELECT "archivedAt" FROM "Project" WHERE "id" = ${id} FOR NO KEY UPDATE
+    `
+    const caller = await tx.projectMembership.findUnique({
+      where: { projectId_userId: { projectId: id, userId: actorId } },
+    })
+    if (!project || !caller) return { status: 404, error: 'Project not found' }
+    if (project.archivedAt) return { status: 403, error: 'Archived projects are read-only' }
+    if (!isProjectOwner(caller.role)) return { status: 403, error: 'Only project owners can manage members' }
+    if (typeof userId !== 'string' || !userId.trim()) return { status: 400, error: 'Invalid member id' }
+    if (!deleting && !isNonOwnerProjectRole(role)) return { status: 400, error: 'Choose Editor or Viewer' }
 
-  if (!changed.count) {
-    if (isProjectOwner(await projectRole(access.id, userId))) {
-      response.status(409).json({ error: 'Transfer ownership before changing or removing an owner' })
-      return
+    const where = { projectId_userId: { projectId: id, userId } }
+    const member = await tx.projectMembership.findUnique({
+      where, include: { user: { select: activityMemberFields } },
+    })
+    if (!member) return { status: 404, error: 'Member not found' }
+    if (isProjectOwner(member.role)) return { status: 409, error: 'Transfer ownership before changing or removing an owner' }
+    const person = { memberId: userId, memberName: activityMemberName(member.user) }
+
+    if (deleting) {
+      await tx.projectMembership.delete({ where })
+      await recordProjectActivity(tx, {
+        projectId: id, actorId, type: 'member_removed', metadata: person,
+      })
+    } else if (isNonOwnerProjectRole(role) && role !== member.role) {
+      await tx.projectMembership.update({ where, data: { role } })
+      await recordProjectActivity(tx, {
+        projectId: id, actorId, type: 'member_role_changed', metadata: { ...person, from: member.role, to: role },
+      })
     }
-    response.status(404).json({ error: 'Member not found' })
-    return
-  }
-  response.sendStatus(204)
+    return null
+  })
+  if (failure) response.status(failure.status).json({ error: failure.error })
+  else response.sendStatus(204)
 }
 
 projectMemberRoutes.patch('/:userId', changeMember)

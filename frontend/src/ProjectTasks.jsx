@@ -268,7 +268,7 @@ export default function ProjectTasks({ project, userId, getToken, members, membe
                     </>}
                   </div>}
                 </>}
-                <ProjectTaskComments project={project} taskId={task.id} getToken={getToken} />
+                <ProjectTaskComments project={project} taskId={task.id} userId={userId} getToken={getToken} members={members} />
               </article>
             })}
           </section>

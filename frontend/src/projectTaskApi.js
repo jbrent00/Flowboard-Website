@@ -44,8 +44,18 @@ export function listProjectTaskComments(token, projectId, taskId, signal) {
   return request(token, projectId, `/${taskId}/comments`, { signal })
 }
 
-export function createProjectTaskComment(token, projectId, taskId, body) {
+export function createProjectTaskComment(token, projectId, taskId, fields) {
   return request(token, projectId, `/${taskId}/comments`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ body }),
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
   })
+}
+
+export function updateProjectTaskComment(token, projectId, taskId, commentId, fields) {
+  return request(token, projectId, `/${taskId}/comments/${commentId}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(fields),
+  })
+}
+
+export function deleteProjectTaskComment(token, projectId, taskId, commentId) {
+  return request(token, projectId, `/${taskId}/comments/${commentId}`, { method: 'DELETE' })
 }

@@ -1,6 +1,7 @@
 import { getAuth } from '@clerk/express'
 import { Router, type Request, type Response } from 'express'
 import { isProjectOwner, projectId } from './projectAccess.js'
+import { recordProjectActivity } from './projectActivity.js'
 import { getPrisma } from './prisma.js'
 
 export const projectLifecycleRoutes = Router({ mergeParams: true })
@@ -45,6 +46,10 @@ async function changeProject(request: Request, response: Response) {
         })
         await tx.projectMembership.update({
           where: { projectId_userId: { projectId: id, userId: nextOwnerId } }, data: { role: 'owner' },
+        })
+        await recordProjectActivity(tx, {
+          projectId: id, actorId: userId, type: 'ownership_transferred',
+          metadata: { previousOwnerId: userId, nextOwnerId },
         })
       }
       return { status: 204, error: '' }

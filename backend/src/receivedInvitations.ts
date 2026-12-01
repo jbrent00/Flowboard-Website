@@ -1,6 +1,7 @@
 import { clerkClient, getAuth } from '@clerk/express'
 import { Router, type ErrorRequestHandler, type Request, type Response } from 'express'
 import { projectId } from './projectAccess.js'
+import { activityMemberName, recordProjectActivity } from './projectActivity.js'
 import { getPrisma } from './prisma.js'
 import { syncClerkUser } from './userProfile.js'
 import { verifiedEmailKeys } from './verifiedEmail.js'
@@ -47,20 +48,36 @@ async function respondToInvitation(request: Request, response: Response, status:
     return
   }
 
-  const emailKeys = status === 'accepted'
-    ? (await syncClerkUser(userId)).emailKeys
-    : await currentVerifiedEmails(userId)
+  const profile = status === 'accepted' ? await syncClerkUser(userId) : null
+  const emailKeys = profile?.emailKeys ?? await currentVerifiedEmails(userId)
   const invitation = await getPrisma().$transaction(async (tx) => {
+    if (profile) {
+      const pending = await tx.projectInvitation.findFirst({
+        where: { id, ...pendingInvitations(emailKeys) }, select: { projectId: true },
+      })
+      if (!pending) return
+      // Check the archive state under the same project lock as membership changes.
+      const [active] = await tx.$queryRaw<{ id: number }[]>`
+        SELECT "id" FROM "Project" WHERE "id" = ${pending.projectId} AND "archivedAt" IS NULL FOR NO KEY UPDATE
+      `
+      if (!active) return
+    }
     const [claimed] = await tx.projectInvitation.updateManyAndReturn({
       where: { id, ...pendingInvitations(emailKeys), project: { archivedAt: null } },
       data: { status },
       select: { projectId: true, role: true },
     })
-    if (claimed && status === 'accepted') {
-      await tx.projectMembership.createMany({
+    if (claimed && profile) {
+      const joined = await tx.projectMembership.createMany({
         data: { projectId: claimed.projectId, userId, role: claimed.role },
         skipDuplicates: true,
       })
+      if (joined.count === 1) {
+        await recordProjectActivity(tx, {
+          projectId: claimed.projectId, actorId: userId, type: 'member_joined',
+          metadata: { memberId: userId, memberName: activityMemberName(profile.user), role: claimed.role },
+        })
+      }
     }
     return claimed
   })

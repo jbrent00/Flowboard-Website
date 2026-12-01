@@ -108,8 +108,24 @@ body { margin: 0; }
 .projectTaskComments { margin-top: 12px; border-top: 1px solid #dce2e9; }
 .projectTaskComments summary { min-height: 44px; padding: 12px 0; font-weight: 600; cursor: pointer; }
 .projectTaskComments ol { margin: 0; padding: 0; list-style: none; }
+.projectTaskComments li { padding-bottom: 10px; overflow-wrap: anywhere; }
 .projectTaskComments li + li { padding-top: 10px; border-top: 1px solid #dce2e9; }
 .projectTaskComments .projectCommentBody { color: #243044; white-space: pre-wrap; }
+.projectCommentMention { color: #31547e; }
+.projectCommentInput { display: grid; gap: 6px; min-width: 0; }
+.projectCommentInput label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
+.projectCommentInput small { color: #5d6878; }
+.projectMentionChoices {
+  display: grid; max-height: 200px; overflow: auto; padding: 4px;
+  border: 1px solid #aab5c2; border-radius: 6px;
+}
+.projectMentionChoices button {
+  display: grid; justify-items: start; min-width: 0; padding: 6px 8px;
+  border: 0; border-radius: 6px; background: #fff; text-align: left;
+}
+.projectMentionChoices button:hover, .projectMentionChoices button:focus-visible { background: #edf2f7; }
+.projectMentionChoices button:focus-visible { outline-offset: -2px; }
+.projectColumn .projectTask .projectMentionChoices p { margin: 4px; }
 .projectTaskComments p[role='alert'] { color: #a52828; }
 .accountActions { display: flex; align-items: center; gap: 12px; }
 .accountActions button {

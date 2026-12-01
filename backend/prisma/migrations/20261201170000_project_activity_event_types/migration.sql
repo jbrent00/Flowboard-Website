@@ -1,0 +1,11 @@
+ALTER TYPE "ProjectActivityType" ADD VALUE 'task_assignees_changed';
+ALTER TYPE "ProjectActivityType" ADD VALUE 'comment_created';
+ALTER TYPE "ProjectActivityType" ADD VALUE 'comment_edited';
+ALTER TYPE "ProjectActivityType" ADD VALUE 'comment_deleted';
+ALTER TYPE "ProjectActivityType" ADD VALUE 'member_joined';
+ALTER TYPE "ProjectActivityType" ADD VALUE 'member_removed';
+ALTER TYPE "ProjectActivityType" ADD VALUE 'member_role_changed';
+ALTER TYPE "ProjectActivityType" ADD VALUE 'ownership_transferred';
+ALTER TYPE "ProjectActivityType" ADD VALUE 'project_settings_updated';
+ALTER TYPE "ProjectActivityType" ADD VALUE 'project_archived';
+ALTER TYPE "ProjectActivityType" ADD VALUE 'project_restored';

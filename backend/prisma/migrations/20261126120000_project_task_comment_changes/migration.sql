@@ -1,0 +1,4 @@
+ALTER TABLE "ProjectTaskComment"
+  ALTER COLUMN "body" DROP NOT NULL,
+  ADD COLUMN "editedAt" TIMESTAMP(3),
+  ADD COLUMN "deletedAt" TIMESTAMP(3);
