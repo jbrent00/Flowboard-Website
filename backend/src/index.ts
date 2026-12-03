@@ -6,6 +6,7 @@ import { taskRoutes } from './tasks.js'
 import { tagRoutes } from './tags.js'
 import { projectRoutes } from './projects.js'
 import { receivedInvitationRoutes } from './receivedInvitations.js'
+import { listNotifications, markNotificationsRead } from './notifications.js'
 
 const app = express()
 const port = Number(process.env.PORT) || 3001
@@ -103,6 +104,8 @@ app.use('/api/projects', clerkMiddleware(), (request, response, next) => {
 
 app.use('/api/projects', express.json({ limit: '16kb' }), projectRoutes)
 app.use('/api/project-invitations', clerkMiddleware(), receivedInvitationRoutes)
+app.get('/api/notifications', clerkMiddleware(), listNotifications)
+app.patch(['/api/notifications/read', '/api/notifications/:id/read'], clerkMiddleware(), markNotificationsRead)
 
 app.listen(port, () => {
   console.log(`API listening on http://localhost:${port}`)

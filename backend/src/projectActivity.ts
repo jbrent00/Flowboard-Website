@@ -1,6 +1,7 @@
 import { getAuth } from '@clerk/express'
 import type { Request, Response } from 'express'
 import type { Prisma, ProjectActivityType } from './generated/prisma/client.js'
+import { parseHistoryCursor } from './historyCursor.js'
 import { projectId } from './projectAccess.js'
 import { getPrisma } from './prisma.js'
 
@@ -25,17 +26,6 @@ export function activityMemberName(user?: { firstName: string | null; lastName: 
 
 const pageSize = 30
 
-function parseCursor(value: unknown) {
-  if (typeof value !== 'string') return null
-  const [time, rawId, extra] = value.split(',')
-  const id = projectId(rawId)
-  const createdAt = new Date(time)
-  if (!id || extra !== undefined || !Number.isFinite(createdAt.getTime()) || createdAt.toISOString() !== time) {
-    return null
-  }
-  return { createdAt, id }
-}
-
 export async function listProjectActivity(request: Request, response: Response) {
   const { userId } = getAuth(request)
   if (!userId) return void response.status(401).json({ error: 'Unauthorized' })
@@ -47,7 +37,7 @@ export async function listProjectActivity(request: Request, response: Response) 
     return void response.status(400).json({ error: 'Invalid project or task id' })
   }
 
-  const cursor = parseCursor(request.query.before)
+  const cursor = parseHistoryCursor(request.query.before)
   if (request.query.before !== undefined && !cursor) {
     return void response.status(400).json({ error: 'Invalid activity cursor' })
   }

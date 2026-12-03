@@ -168,6 +168,11 @@ model Notification {
 enum NotificationType {
   task_assigned
   task_unassigned
+  task_commented
+  comment_mentioned
+  role_changed
+  project_removed
+  ownership_transferred
 }
 
 model ProjectTaskComment {

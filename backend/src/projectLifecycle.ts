@@ -51,6 +51,9 @@ async function changeProject(request: Request, response: Response) {
           projectId: id, actorId: userId, type: 'ownership_transferred',
           metadata: { previousOwnerId: userId, nextOwnerId },
         })
+        await tx.notification.create({
+          data: { projectId: id, actorId: userId, recipientId: nextOwnerId, type: 'ownership_transferred' },
+        })
       }
       return { status: 204, error: '' }
     })

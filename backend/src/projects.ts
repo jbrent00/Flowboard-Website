@@ -564,6 +564,24 @@ function validCommentBody(body: unknown): body is string {
   return typeof body === 'string' && body.trim().length > 0 && body.length <= 2000
 }
 
+async function recordDiscussionNotifications(
+  tx: Prisma.TransactionClient,
+  { projectId, taskId, actorId, commentId }: { projectId: number; taskId: number; actorId: string; commentId: number },
+  mentionedIds: string[], assigneeIds: string[] = [],
+) {
+  const mentioned = new Set(mentionedIds)
+  const recipients = new Set([...assigneeIds, ...mentioned])
+  recipients.delete(actorId)
+  if (recipients.size === 0) return
+
+  const notifications: Prisma.NotificationCreateManyInput[] = [...recipients].map((recipientId) => ({
+    projectId, taskId, actorId, recipientId,
+    type: mentioned.has(recipientId) ? 'comment_mentioned' : 'task_commented',
+    metadata: { commentId },
+  }))
+  await tx.notification.createMany({ data: notifications })
+}
+
 projectRoutes.get('/:id/tasks/:taskId/comments', async (request, response) => {
   const { userId } = getAuth(request)
   if (!userId) return void response.status(401).json({ error: 'Unauthorized' })
@@ -610,12 +628,14 @@ projectRoutes.post('/:id/tasks/:taskId/comments', async (request, response) => {
           task: { connect: { id: taskId, projectId: id } },
           author: { connect: { id: userId } },
         },
-        include: commentWithTask,
+        include: { ...commentInclude, task: { select: { title: true, assignments: projectTaskInclude.assignments } } },
       })
       await recordProjectActivity(tx, {
         projectId: id, taskId, actorId: userId, type: 'comment_created',
         metadata: { taskTitle: task.title, commentId: created.id },
       })
+      await recordDiscussionNotifications(tx, { projectId: id, taskId, actorId: userId, commentId: created.id },
+        mentions.map(({ userId }) => userId), task.assignments.map(({ userId }) => userId))
       return created
     })
     response.status(201).json(comment)
@@ -681,6 +701,11 @@ async function changeProjectTaskComment(request: Request, response: Response) {
         projectId: id, taskId, actorId: userId, type: editing ? 'comment_edited' : 'comment_deleted',
         metadata: { taskTitle: task.title, commentId },
       })
+      if (editing) {
+        const previousMentions = new Set(existing.mentions.map(({ userId }) => userId))
+        const newMentions = mentions.map(({ userId }) => userId).filter((id) => !previousMentions.has(id))
+        await recordDiscussionNotifications(tx, { projectId: id, taskId, actorId: userId, commentId }, newMentions)
+      }
       return saved
     })
     response.json(comment)

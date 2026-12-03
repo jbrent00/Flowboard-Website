@@ -47,8 +47,8 @@ async function changeMember(request: Request, response: Response) {
   const deleting = request.method === 'DELETE'
   const role: unknown = request.body?.role
   const failure = await getPrisma().$transaction(async (tx) => {
-    const [project] = await tx.$queryRaw<{ archivedAt: Date | null }[]>`
-      SELECT "archivedAt" FROM "Project" WHERE "id" = ${id} FOR NO KEY UPDATE
+    const [project] = await tx.$queryRaw<{ archivedAt: Date | null; title: string }[]>`
+      SELECT "archivedAt", "title" FROM "Project" WHERE "id" = ${id} FOR NO KEY UPDATE
     `
     const caller = await tx.projectMembership.findUnique({
       where: { projectId_userId: { projectId: id, userId: actorId } },
@@ -72,10 +72,16 @@ async function changeMember(request: Request, response: Response) {
       await recordProjectActivity(tx, {
         projectId: id, actorId, type: 'member_removed', metadata: person,
       })
+      await tx.notification.create({
+        data: { projectId: id, actorId, recipientId: userId, type: 'project_removed', metadata: { projectTitle: project.title } },
+      })
     } else if (isNonOwnerProjectRole(role) && role !== member.role) {
       await tx.projectMembership.update({ where, data: { role } })
       await recordProjectActivity(tx, {
         projectId: id, actorId, type: 'member_role_changed', metadata: { ...person, from: member.role, to: role },
+      })
+      await tx.notification.create({
+        data: { projectId: id, actorId, recipientId: userId, type: 'role_changed', metadata: { role } },
       })
     }
     return null

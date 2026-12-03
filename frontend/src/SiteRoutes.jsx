@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, Route, Routes, useParams } from 'react-router'
 import App from './App.jsx'
 import InvitationInbox from './InvitationInbox.jsx'
+import NotificationFeed from './NotificationFeed.jsx'
 import ProjectInvitations from './ProjectInvitations.jsx'
 import ProjectActivity from './ProjectActivity.jsx'
 import ProjectMembers from './ProjectMembers.jsx'
@@ -44,6 +45,7 @@ function WorkspaceNav() {
     <nav className="workspaceNav" aria-label="Workspace">
       <Link to="/tasks">My tasks</Link>
       <Link to="/projects">Projects</Link>
+      <Link to="/notifications">Notifications</Link>
     </nav>
   )
 }
@@ -125,6 +127,24 @@ function ProjectList() {
   if (!userId) return <RedirectToSignIn />
 
   return <MemberProjectList key={userId} getToken={getToken} />
+}
+
+function NotificationsPage() {
+  const { isLoaded, userId, getToken } = useAuth()
+  if (!isLoaded) return <main className="authShell"><p>Loading notifications...</p></main>
+  if (!userId) return <RedirectToSignIn />
+
+  return <>
+    <div className="accountBar projectAccountBar">
+      <Link to="/">Flowboard</Link>
+      <WorkspaceNav />
+      <UserButton />
+    </div>
+    <main className="projectPage">
+      <h1>Notifications</h1>
+      <NotificationFeed key={userId} getToken={getToken} />
+    </main>
+  </>
 }
 
 function MemberProjectList({ getToken }) {
@@ -344,6 +364,7 @@ export default function SiteRoutes() {
       <Route path="/tasks" element={<ProtectedBoard />} />
       <Route path="/projects" element={<ProjectList />} />
       <Route path="/projects/:id" element={<ProjectBoard />} />
+      <Route path="/notifications" element={<NotificationsPage />} />
       <Route path="*" element={<main className="authShell"><h1>Page not found</h1><Link to="/">Go home</Link></main>} />
     </Routes>
   )

@@ -1,0 +1,21 @@
+.feed {
+  max-width: 640px;
+  overflow-wrap: anywhere;
+}
+
+.list {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 0;
+}
+
+.list li {
+  padding: 12px 0;
+  border-bottom: 1px solid #dce2e9;
+}
+
+.list p { margin: 0 0 6px; }
+.list a { color: #31547e; }
+.meta { display: flex; flex-wrap: wrap; gap: 4px 12px; color: #526176; font-size: 0.875rem; }
+.feed button { padding: 8px 12px; border: 1px solid #31547e; border-radius: 6px; background: #fff; }
+.feed button:disabled { opacity: .55; cursor: wait; }
