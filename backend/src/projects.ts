@@ -10,7 +10,7 @@ import { projectLifecycleRoutes } from './projectLifecycle.js'
 import { projectTagRoutes } from './projectTags.js'
 import { parseTagIds } from './tagValidation.js'
 import { validateCommentMentions } from './commentMentions.js'
-import { activityMemberFields, activityMemberName, recordProjectActivity } from './projectActivity.js'
+import { activityMemberFields, activityMemberName, listProjectActivity, recordProjectActivity } from './projectActivity.js'
 
 export const projectRoutes = Router()
 projectRoutes.patch('/:id/archive', async (request, response) => {
@@ -64,6 +64,7 @@ projectRoutes.use('/:id', async (request, response, next) => {
 projectRoutes.use('/:id/invitations', projectInvitationRoutes)
 projectRoutes.use('/:id/members', projectMemberRoutes)
 projectRoutes.use('/:id/tags', projectTagRoutes)
+projectRoutes.get(['/:id/activity', '/:id/tasks/:taskId/activity'], listProjectActivity)
 
 const projectTaskInclude = {
   taskTags: { select: { tagId: true } },
@@ -105,7 +106,7 @@ async function validateProjectAssignmentChanges(
   return { added, removed }
 }
 
-async function recordAssignmentActivity(
+async function recordAssignmentChanges(
   tx: Prisma.TransactionClient, task: ProjectTask, actorId: string, changes: { added: string[]; removed: string[] },
 ) {
   const people = await tx.user.findMany({
@@ -118,6 +119,13 @@ async function recordAssignmentActivity(
     projectId: task.projectId, taskId: task.id, actorId, type: 'task_assignees_changed',
     metadata: { taskTitle: task.title, added: changes.added.map(describe), removed: changes.removed.map(describe) },
   })
+
+  const target = { projectId: task.projectId, taskId: task.id, actorId }
+  const notifications = [
+    ...changes.added.map((recipientId) => ({ ...target, recipientId, type: 'task_assigned' as const })),
+    ...changes.removed.map((recipientId) => ({ ...target, recipientId, type: 'task_unassigned' as const })),
+  ].filter(({ recipientId }) => recipientId !== actorId)
+  if (notifications.length > 0) await tx.notification.createMany({ data: notifications })
 }
 
 async function projectOwnsTags(tx: Prisma.TransactionClient, id: number, tagIds: number[]) {
@@ -434,7 +442,7 @@ projectRoutes.post('/:id/tasks', async (request, response) => {
       projectId: id, taskId: task.id, actorId: userId, type: 'task_created',
       metadata: { taskTitle: task.title },
     })
-    if (assignments) await recordAssignmentActivity(tx, task, userId, assignments)
+    if (assignments) await recordAssignmentChanges(tx, task, userId, assignments)
     return task
   }).then((task) => {
     response.status(201).json(projectTaskResponse(task))
@@ -491,7 +499,7 @@ projectRoutes.patch('/:id/tasks/:taskId', async (request, response) => {
         metadata: { taskTitle: task.title, from: current.status, to: task.status },
       })
     }
-    if (assignments) await recordAssignmentActivity(tx, task, userId, assignments)
+    if (assignments) await recordAssignmentChanges(tx, task, userId, assignments)
     return task
   }).then((task) => {
     response.json(projectTaskResponse(task))
@@ -533,7 +541,7 @@ for (const action of ['join', 'leave'] as const) {
           data: { assignments: joining ? { create: { userId } } : { deleteMany: { userId } } },
           include: projectTaskInclude,
         })
-        await recordAssignmentActivity(tx, saved, userId, { added, removed })
+        await recordAssignmentChanges(tx, saved, userId, { added, removed })
         return saved
       })
       response.json(projectTaskResponse(task))

@@ -1,0 +1,38 @@
+.activity {
+  border-top: 1px solid #dce2e9;
+  margin: 12px 0;
+}
+
+.activity summary {
+  min-height: 44px;
+  padding: 12px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.content {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.content ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 12px;
+  border-left: 2px solid #dce2e9;
+}
+
+.content li + li {
+  margin-top: 10px;
+}
+
+.content time {
+  font-size: 0.875rem;
+  color: #526176;
+}
+
+.content button {
+  min-height: 44px;
+}

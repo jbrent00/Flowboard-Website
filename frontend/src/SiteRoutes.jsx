@@ -4,6 +4,7 @@ import { Link, Navigate, Route, Routes, useParams } from 'react-router'
 import App from './App.jsx'
 import InvitationInbox from './InvitationInbox.jsx'
 import ProjectInvitations from './ProjectInvitations.jsx'
+import ProjectActivity from './ProjectActivity.jsx'
 import ProjectMembers from './ProjectMembers.jsx'
 import ProjectSettings from './ProjectSettings.jsx'
 import ProjectTasks from './ProjectTasks.jsx'
@@ -329,6 +330,7 @@ function ProjectWorkspace({ project, userId, getToken, onTransfer, onPoliciesSav
       {isOwner && <ProjectInvitations projectId={projectId} getToken={getToken} />}
       {project.role === 'owner' && <ProjectSettings project={project} getToken={getToken} onPoliciesSaved={onPoliciesSaved} />}
     </div>
+    <ProjectActivity projectId={projectId} getToken={getToken} />
     <ProjectTasks project={project} userId={userId} getToken={getToken} members={members} memberStatus={status} />
   </>
 }

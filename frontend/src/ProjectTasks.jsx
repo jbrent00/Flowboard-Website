@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AssigneeChoices, TaskAssignees } from './ProjectAssignees.jsx'
+import ProjectActivity from './ProjectActivity.jsx'
 import ProjectTaskComments from './ProjectTaskComments.jsx'
 import { changeProjectTaskParticipation, createProjectTask, deleteProjectTask, listProjectTasks, updateProjectTask } from './projectTaskApi.js'
 import { createTag, deleteTag, listTags, updateTag } from './tagApi.js'
@@ -269,6 +270,7 @@ export default function ProjectTasks({ project, userId, getToken, members, membe
                   </div>}
                 </>}
                 <ProjectTaskComments project={project} taskId={task.id} userId={userId} getToken={getToken} members={members} />
+                <ProjectActivity projectId={projectId} taskId={task.id} getToken={getToken} />
               </article>
             })}
           </section>
