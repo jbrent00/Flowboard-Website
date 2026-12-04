@@ -74,6 +74,10 @@
 }
 .addForm :focus-visible { outline: 2px solid #31547e; outline-offset: 2px; }
 .addForm button[type="button"] { background: #fff; color: #31547e; border: 1px solid #31547e; }
+.addForm button[aria-disabled="true"] { opacity: .55; cursor: default; }
+.draftStatus { margin: 0; color: #5d6878; font-size: 14px; }
+.draftStatus:not(:empty) { margin-top: 8px; }
+.draftChecklist { margin-top: 12px; }
 .error { margin: 8px 0 0; color: #a52828; font-size: 14px; }
 .dateView { display: grid; gap: 8px; max-width: 240px; margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 .dateView select { min-height: 44px; padding: 10px 12px; border: 1px solid #aab5c2; border-radius: 6px; background: #fff; color: inherit; font: inherit; }

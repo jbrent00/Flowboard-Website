@@ -1,6 +1,6 @@
 import { getAuth } from '@clerk/express'
 import { Router, type Request, type Response } from 'express'
-import type { Prisma, ProjectRole, ProjectTask } from './generated/prisma/client.js'
+import type { Prisma, ProjectRole, ProjectTask, ProjectTaskChecklistItem } from './generated/prisma/client.js'
 import { getPrisma } from './prisma.js'
 import { canChangeProjectTaskAssignees, canCommentOnProjectTask, canCreateProjectTask, canEditProjectTask, canWriteProjectContent,
   isProjectOwner, projectId, projectRole, type AssignmentPolicy } from './projectAccess.js'
@@ -9,6 +9,7 @@ import { projectMemberRoutes } from './projectMembers.js'
 import { projectLifecycleRoutes } from './projectLifecycle.js'
 import { projectTagRoutes } from './projectTags.js'
 import { parseTagIds } from './tagValidation.js'
+import { parseChecklistItems } from './checklistValidation.js'
 import { validateCommentMentions } from './commentMentions.js'
 import { activityMemberFields, activityMemberName, listProjectActivity, recordProjectActivity } from './projectActivity.js'
 
@@ -69,9 +70,14 @@ projectRoutes.get(['/:id/activity', '/:id/tasks/:taskId/activity'], listProjectA
 const projectTaskInclude = {
   taskTags: { select: { tagId: true } },
   assignments: { select: { userId: true }, orderBy: { userId: 'asc' } },
+  checklistItems: { orderBy: { orderIndex: 'asc' } },
 } as const
 
-function projectTaskResponse(task: ProjectTask & { taskTags: { tagId: number }[]; assignments: { userId: string }[] }) {
+function projectTaskResponse(task: ProjectTask & {
+  taskTags: { tagId: number }[]
+  assignments: { userId: string }[]
+  checklistItems: ProjectTaskChecklistItem[]
+}) {
   const { taskTags, assignments, ...fields } = task
   return { ...fields, tagIds: taskTags.map(({ tagId }) => tagId), assigneeIds: assignments.map(({ userId }) => userId) }
 }
@@ -409,8 +415,9 @@ projectRoutes.post('/:id/tasks', async (request, response) => {
   const description = input.description ?? null
   const tagIds = 'tagIds' in input ? parseTagIds(input.tagIds) : []
   const assigneeIds = 'assigneeIds' in input ? parseAssigneeIds(input.assigneeIds) : undefined
-  if (Object.keys(input).some((key) => !['title', 'description', 'tagIds', 'assigneeIds'].includes(key)) ||
-      tagIds === null || assigneeIds === null ||
+  const checklistItems = 'checklistItems' in input ? parseChecklistItems(input.checklistItems) : []
+  if (Object.keys(input).some((key) => !['title', 'description', 'tagIds', 'assigneeIds', 'checklistItems'].includes(key)) ||
+      tagIds === null || assigneeIds === null || checklistItems === null ||
       typeof title !== 'string' || !title.trim() || title.trim().length > 100 ||
       (description !== null && (typeof description !== 'string' || description.trim().length > 500))) {
     response.status(400).json({ error: 'Invalid task details' })
@@ -435,6 +442,7 @@ projectRoutes.post('/:id/tasks', async (request, response) => {
         orderIndex: (latest._max.orderIndex ?? -1) + 1,
         taskTags: { create: tagIds.map((tagId) => ({ tagId })) },
         assignments: { create: (assignments?.added ?? []).map((userId) => ({ userId })) },
+        checklistItems: { create: checklistItems.map(({ text }, orderIndex) => ({ text, orderIndex })) },
       },
       include: projectTaskInclude,
     })

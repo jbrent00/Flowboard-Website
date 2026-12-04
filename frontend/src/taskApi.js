@@ -49,6 +49,14 @@ export async function createTask(token, task) {
   return fromApi(saved)
 }
 
+export function generateTaskDraft(token, fields) {
+  return taskRequest(token, '/ai/generate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(fields),
+  })
+}
+
 export async function updateTask(token, id, changes) {
   const saved = await taskRequest(token, `/${id}`, {
     method: 'PATCH',

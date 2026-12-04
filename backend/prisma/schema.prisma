@@ -109,9 +109,21 @@ model ProjectTask {
   comments    ProjectTaskComment[]
   activity    ProjectActivity[]
   notifications Notification[]
+  checklistItems ProjectTaskChecklistItem[]
 
   @@index([projectId, status, orderIndex])
   @@unique([projectId, id])
+}
+
+model ProjectTaskChecklistItem {
+  id         Int         @id @default(autoincrement())
+  text       String
+  completed  Boolean     @default(false)
+  orderIndex Int         @default(0)
+  taskId     Int
+  task       ProjectTask @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, orderIndex])
 }
 
 model ProjectActivity {

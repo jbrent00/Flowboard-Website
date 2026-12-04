@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import styles from './App.module.css'
-import { createTask, deleteTask as removeTask, listTasks, reorderTasks, updateTask } from './taskApi.js'
+import { createTask, deleteTask as removeTask, generateTaskDraft, listTasks, reorderTasks, updateTask } from './taskApi.js'
 import { createTag, deleteTag, listTags, updateTag } from './tagApi.js'
 import TagManager, { TagChoices } from './TagManager.jsx'
 import Checklist from './Checklist.jsx'
@@ -78,6 +78,9 @@ export default function App({ getToken }) {
   const [tagFilters, setTagFilters] = useState([])
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
+  const [checklistDraft, setChecklistDraft] = useState(null)
+  const [drafting, setDrafting] = useState(false)
+  const [draftMessage, setDraftMessage] = useState('')
   const [priority, setPriority] = useState('low')
   const [dueDate, setDueDate] = useState('')
   const [selectedTagIds, setSelectedTagIds] = useState([])
@@ -111,6 +114,7 @@ export default function App({ getToken }) {
   const canDrag = !isFiltered && sortBy === 'manual'
   const dragHint = canDrag ? 'Drag cards between columns, use Move up and Move down, or choose a Status.'
     : 'To reorder cards, show All tasks, choose Manual order, and clear search and filters. Status menus still work.'
+  const canDraft = !saving && !drafting && busyId === null && Boolean(title.trim())
 
   useEffect(() => {
     let timeoutId
@@ -148,13 +152,45 @@ export default function App({ getToken }) {
     return () => { active = false }
   }, [getToken, loadAttempt])
 
+  async function draftTask(kind) {
+    if (!canDraft) return
+    const currentDraft = kind === 'checklist' ? checklistDraft : description
+    if (currentDraft?.trim() && !window.confirm(`Replace the current ${kind} with a new draft?`)) return
+
+    setDrafting(true)
+    setDraftMessage(`Drafting ${kind === 'checklist' ? 'a checklist' : 'a description'}...`)
+    setError('')
+    setErrorField('')
+    try {
+      const result = await generateTaskDraft(await getToken(), {
+        kind, title, description: kind === 'checklist' ? description : undefined,
+      })
+      if (result?.kind !== kind) throw new Error('Unexpected draft response')
+      if (kind === 'checklist') setChecklistDraft(result.items.join('\n'))
+      else setDescription(result.description)
+      setDraftMessage('Draft ready. Review it before adding the task.')
+    } catch {
+      setDraftMessage('')
+      setError('The draft could not be generated. Your entries are still here.')
+    } finally {
+      setDrafting(false)
+    }
+  }
+
   async function handleAddTask(event) {
     event.preventDefault()
-    if (saving || busyId !== null) return
+    if (saving || drafting || busyId !== null) return
     const validation = validateTask(title, description, dueDate)
     if (validation) {
       setError(validation.message)
       setErrorField(validation.field)
+      return
+    }
+
+    const items = (checklistDraft ?? '').split('\n').map((line) => line.trim()).filter(Boolean)
+    if (items.length > 100 || items.some((text) => text.length > 200)) {
+      setError('Use up to 100 checklist items, each at most 200 characters.')
+      setErrorField('checklist')
       return
     }
 
@@ -163,10 +199,13 @@ export default function App({ getToken }) {
       const saved = await createTask(await getToken(), {
         title: title.trim(), description: description.trim(), status: 'todo', priority, dueDate,
         tagIds: selectedTagIds,
+        checklistItems: items.map((text) => ({ text })),
       })
       setTasks((current) => [...current, saved])
       setTitle('')
       setDescription('')
+      setChecklistDraft(null)
+      setDraftMessage('')
       setPriority('low')
       setDueDate('')
       setSelectedTagIds([])
@@ -381,6 +420,7 @@ export default function App({ getToken }) {
             type="text"
             value={title}
             maxLength={100}
+            readOnly={drafting || saving}
             aria-invalid={errorField === 'title'}
             aria-describedby={errorField === 'title' ? 'task-form-error' : undefined}
             onChange={(event) => {
@@ -396,10 +436,23 @@ export default function App({ getToken }) {
           value={description}
           maxLength={500}
           rows={3}
+          readOnly={drafting || saving}
           aria-invalid={errorField === 'description'}
           aria-describedby={errorField === 'description' ? 'task-form-error' : undefined}
           onChange={(event) => { setDescription(event.target.value); setError(''); setErrorField('') }}
         />
+        <div>
+          <button type="button" aria-disabled={!canDraft} onClick={() => draftTask('description')}>Draft description</button>
+          <button type="button" aria-disabled={!canDraft} onClick={() => draftTask('checklist')}>Draft checklist</button>
+        </div>
+        <p className={styles.draftStatus} role="status">{draftMessage}</p>
+        {checklistDraft !== null && <div className={styles.draftChecklist}>
+          <label htmlFor="task-checklist-draft">Checklist draft (one item per line)</label>
+          <textarea id="task-checklist-draft" value={checklistDraft} rows={5} readOnly={drafting || saving}
+            aria-invalid={errorField === 'checklist'}
+            aria-describedby={errorField === 'checklist' ? 'task-form-error' : undefined}
+            onChange={(event) => { setChecklistDraft(event.target.value); setError(''); setErrorField('') }} />
+        </div>}
         <div className={styles.formRow}>
           <div>
             <label className={styles.extraLabel} htmlFor="task-priority">Priority</label>
@@ -423,7 +476,7 @@ export default function App({ getToken }) {
           </div>
         </div>
         <TagChoices tags={tags} selectedIds={selectedTagIds} onChange={setSelectedTagIds} />
-        <button type="submit" disabled={saving || busyId !== null}>{saving ? 'Adding task...' : 'Add task'}</button>
+        <button type="submit" disabled={saving || drafting || busyId !== null}>{saving ? 'Adding task...' : 'Add task'}</button>
         {error && <p className={styles.error} id="task-form-error" role="alert">{error}</p>}
       </form>
 

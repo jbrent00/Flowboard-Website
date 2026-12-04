@@ -102,11 +102,13 @@ export default function NotificationFeed({ getToken }) {
         <p><strong>{actorName(item.actor)}</strong> {describe(item)}{' '}
           {item.project ? <>in <Link to={`/projects/${item.project.id}`}>{item.project.title}</Link></> : item.projectTitle}.
         </p>
-        <div className={styles.meta}>
-          {!item.readAt && <strong>Unread</strong>}
-          <time dateTime={item.createdAt}>{dateTime.format(new Date(item.createdAt))}</time>
+        <div className={styles.entryFooter}>
+          <div className={styles.meta}>
+            {!item.readAt && <strong>Unread</strong>}
+            <time dateTime={item.createdAt}>{dateTime.format(new Date(item.createdAt))}</time>
+          </div>
+          {!item.readAt && <button type="button" disabled={readDisabled} onClick={() => markRead(item.id)}>Mark as read</button>}
         </div>
-        {!item.readAt && <button type="button" disabled={readDisabled} onClick={() => markRead(item.id)}>Mark as read</button>}
       </li>)}
     </ol>}
     {status === 'loading' && <p role="status">Loading notifications...</p>}

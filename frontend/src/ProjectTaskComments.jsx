@@ -4,6 +4,7 @@ import { memberName } from './projectMemberApi.js'
 import { createProjectTaskComment, deleteProjectTaskComment, listProjectTaskComments, updateProjectTaskComment } from './projectTaskApi.js'
 
 const emptyDraft = { body: '', mentions: [] }
+const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 
 function commentFields({ body, mentions }, members) {
   const offset = body.length - body.trimStart().length
@@ -111,12 +112,14 @@ function Discussion({ projectId, taskId, userId, role, getToken, readOnly, membe
   </>
 
   return <>
-    {comments.length ? <ol>{comments.map(({ id, author, authorId, createdAt, editedAt, deletedAt, body, mentions }) => {
+    {comments.length ? <ol role="list">{comments.map(({ id, author, authorId, createdAt, editedAt, deletedAt, body, mentions }) => {
       const isAuthor = authorId === userId
       return <li key={id}>
-        <p><strong>{[author.firstName, author.lastName].filter(Boolean).join(' ') || 'Member'}</strong>
-          {' · '}<time dateTime={createdAt}>{new Date(createdAt).toLocaleString()}</time>
-          {editedAt && !deletedAt && ' · edited'}</p>
+        <div className="projectCommentMeta">
+          <strong>{[author.firstName, author.lastName].filter(Boolean).join(' ') || 'Member'}</strong>
+          <time dateTime={createdAt}>{dateTime.format(new Date(createdAt))}</time>
+          {editedAt && !deletedAt && <span>Edited</span>}
+        </div>
         <p className="projectCommentBody" hidden={edit?.id === id}>
           {deletedAt ? <em>This comment was deleted.</em> : renderCommentBody(body, mentions)}
         </p>
@@ -152,7 +155,7 @@ function Discussion({ projectId, taskId, userId, role, getToken, readOnly, membe
     })}</ol> : <p>No comments yet.</p>}
     {error && <p role="alert">{error}</p>}
     <div role="status">{saving ? 'Saving comment...' : feedback}</div>
-    {readOnly ? <p>{readOnly}</p> : <form className="projectTaskEdit" onSubmit={(event) => {
+    {readOnly ? <p>{readOnly}</p> : <form className="projectTaskEdit projectCommentComposer" onSubmit={(event) => {
       event.preventDefault()
       if (!edit && deleteId === null && draft.body.trim()) save('post')
     }}>

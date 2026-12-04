@@ -108,19 +108,26 @@ body { margin: 0; }
 .projectTaskComments { margin-top: 12px; border-top: 1px solid #dce2e9; }
 .projectTaskComments summary { min-height: 44px; padding: 12px 0; font-weight: 600; cursor: pointer; }
 .projectTaskComments ol { margin: 0; padding: 0; list-style: none; }
-.projectTaskComments li { padding-bottom: 10px; overflow-wrap: anywhere; }
-.projectTaskComments li + li { padding-top: 10px; border-top: 1px solid #dce2e9; }
-.projectTaskComments .projectCommentBody { color: #243044; white-space: pre-wrap; }
+.projectTaskComments li { min-width: 0; padding: 12px 0; overflow-wrap: anywhere; }
+.projectTaskComments li + li { border-top: 1px solid #dce2e9; }
+.projectCommentMeta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-bottom: 6px; }
+.projectCommentMeta strong { font-size: 0.875rem; }
+.projectCommentMeta time, .projectCommentMeta span { color: #5d6878; font-size: 0.8125rem; }
+.projectColumn .projectTask .projectCommentBody { color: #243044; font-size: 1rem; white-space: pre-wrap; }
 .projectCommentMention { color: #31547e; }
+.projectCommentComposer { padding-top: 12px; border-top: 1px solid #dce2e9; }
+.projectTaskComments form .projectTaskActions { margin-top: 0; }
 .projectCommentInput { display: grid; gap: 6px; min-width: 0; }
 .projectCommentInput label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
-.projectCommentInput small { color: #5d6878; }
+.projectTaskComments .projectCommentInput textarea { font-size: 1rem; line-height: 1.5; }
+.projectCommentInput small { color: #5d6878; line-height: 1.4; }
 .projectMentionChoices {
-  display: grid; max-height: 200px; overflow: auto; padding: 4px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
+  max-height: 200px; overflow: auto; padding: 4px;
   border: 1px solid #aab5c2; border-radius: 6px;
 }
 .projectMentionChoices button {
-  display: grid; justify-items: start; min-width: 0; padding: 6px 8px;
+  display: grid; justify-items: start; gap: 2px; min-width: 0; padding: 8px;
   border: 0; border-radius: 6px; background: #fff; text-align: left;
 }
 .projectMentionChoices button:hover, .projectMentionChoices button:focus-visible { background: #edf2f7; }
